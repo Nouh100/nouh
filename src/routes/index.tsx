@@ -1,379 +1,80 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useState, useRef, useCallback, useMemo } from 'react'
-import { Settings } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
 import {
-  SettingsDialog,
-  ChatMessage,
-  LoadingIndicator,
-  ChatInput,
-  Sidebar,
-  WelcomeScreen,
-  TopBanner
-} from '../components'
-import { useConversations, useAppState, store, actions } from '../store'
-import { genAIResponse, type Message } from '../utils'
+  Activity, ArrowUpRight, Bell, Bot, Check, ChevronRight, CircleHelp, Command, Crosshair,
+  Database, FileSearch, Flag, Gauge, Globe2, Hash, Inbox, LayoutDashboard, LockKeyhole,
+  Menu, Network, Play, Radar, Search, Send, Shield, ShieldCheck, Sparkles, TerminalSquare,
+  Trophy, Users, X, Zap, BookOpen, Settings, Target, RefreshCw
+} from 'lucide-react'
 
-function Home() {
-  const {
-    conversations,
-    currentConversationId,
-    currentConversation,
-    setCurrentConversationId,
-    createNewConversation,
-    updateConversationTitle,
-    deleteConversation,
-    addMessage,
-  } = useConversations()
-  
-  const { isLoading, setLoading, getActivePrompt } = useAppState()
+type Section = 'overview' | 'labs' | 'learning' | 'ctf' | 'soc' | 'tools' | 'ai' | 'profile'
 
-  // Memoize messages to prevent unnecessary re-renders
-  const messages = useMemo(() => currentConversation?.messages || [], [currentConversation]);
+const nav = [
+  { id: 'overview', label: 'Command Center', icon: LayoutDashboard },
+  { id: 'labs', label: 'Cyber Labs', icon: Radar },
+  { id: 'learning', label: 'Learning Path', icon: BookOpen },
+  { id: 'ctf', label: 'CTF Arena', icon: Trophy },
+  { id: 'soc', label: 'Live SOC', icon: Activity },
+  { id: 'tools', label: 'Cyber Tools', icon: Command },
+  { id: 'ai', label: 'NOUH Cyber AI', icon: Bot },
+]
 
-  // Local state
-  const [input, setInput] = useState('')
-  const [editingChatId, setEditingChatId] = useState<string | null>(null)
-  const [editingTitle, setEditingTitle] = useState('')
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false)
-  const messagesContainerRef = useRef<HTMLDivElement>(null)
-  const [pendingMessage, setPendingMessage] = useState<Message | null>(null)
-  const [error, setError] = useState<string | null>(null);
+const challenges = [
+  { title: 'The Silent Header', type: 'Web Security', difficulty: 'EASY', xp: 150, solved: 72 },
+  { title: 'Cipher in the Dark', type: 'Cryptography', difficulty: 'MEDIUM', xp: 250, solved: 41 },
+  { title: 'Trace the Signal', type: 'Digital Forensics', difficulty: 'HARD', xp: 400, solved: 18 },
+]
 
-  const scrollToBottom = useCallback((smooth: boolean = false) => {
-    if (messagesContainerRef.current) {
-      messagesContainerRef.current.scrollTo({
-        top: messagesContainerRef.current.scrollHeight,
-        behavior: smooth ? 'smooth' : 'auto'
-      })
-    }
-  }, []);
-
-  // Scroll to bottom when messages change or loading state changes
-  useEffect(() => {
-    scrollToBottom(false)
-  }, [messages, scrollToBottom])
-
-  // Smooth scroll during streaming
-  useEffect(() => {
-    if (pendingMessage && isLoading) {
-      scrollToBottom(true)
-    }
-  }, [pendingMessage, isLoading, scrollToBottom])
-
-  const createTitleFromInput = useCallback((text: string) => {
-    const words = text.trim().split(/\s+/)
-    const firstThreeWords = words.slice(0, 3).join(' ')
-    return firstThreeWords + (words.length > 3 ? '...' : '')
-  }, []);
-
-  // Helper function to process AI response
-  const processAIResponse = useCallback(async (conversationId: string, userMessage: Message) => {
-    try {
-      // Get active prompt
-      const activePrompt = getActivePrompt(store.state)
-      let systemPrompt
-      if (activePrompt) {
-        systemPrompt = {
-          value: activePrompt.content,
-          enabled: true,
-        }
-      }
-
-      // Get AI response
-      const response = await genAIResponse({
-        data: {
-          messages: [...messages, userMessage],
-          systemPrompt,
-        },
-      })
-
-      const reader = response.body?.getReader()
-      if (!reader) {
-        throw new Error('No reader found in response')
-      }
-
-      const decoder = new TextDecoder()
-
-      let done = false
-      let newMessage = {
-        id: (Date.now() + 1).toString(),
-        role: 'assistant' as const,
-        content: '',
-      }
-      let buffer = '' // Buffer to accumulate partial JSON chunks
-      let pendingTextQueue: string[] = [] // Queue of text chunks to render
-      let isRendering = false
-
-      // Smooth character-by-character rendering with adaptive speed
-      const renderTextSmoothly = async () => {
-        if (isRendering) return
-        isRendering = true
-
-        while (pendingTextQueue.length > 0) {
-          const chunk = pendingTextQueue.shift()!
-
-          // Adaptive rendering: faster for code blocks, smoother for regular text
-          const isCodeBlock = newMessage.content.includes('```') &&
-                             newMessage.content.split('```').length % 2 === 0
-
-          // Characters per frame and delay based on content type
-          const charsPerFrame = isCodeBlock ? 5 : 2 // Faster for code
-          const delay = isCodeBlock ? 2 : 5 // Shorter delay for code
-
-          for (let i = 0; i < chunk.length; i += charsPerFrame) {
-            const slice = chunk.slice(i, i + charsPerFrame)
-            newMessage = {
-              ...newMessage,
-              content: newMessage.content + slice,
-            }
-            setPendingMessage({ ...newMessage })
-
-            // Dynamic delay for natural typing rhythm
-            // ~200-400 chars per second for text, ~500 chars per second for code
-            await new Promise(resolve => setTimeout(resolve, delay))
-          }
-        }
-
-        isRendering = false
-      }
-
-      const scheduleUIUpdate = (text: string) => {
-        pendingTextQueue.push(text)
-        renderTextSmoothly()
-      }
-
-      while (!done) {
-        const out = await reader.read()
-        done = out.done
-        if (!done && out.value) {
-          // Decode the chunk and add to buffer
-          buffer += decoder.decode(out.value, { stream: true })
-
-          // Split by newlines to get complete JSON objects
-          const lines = buffer.split('\n')
-
-          // Keep the last incomplete line in the buffer
-          buffer = lines.pop() || ''
-
-          // Process each complete line
-          for (const line of lines) {
-            if (line.trim()) {
-              try {
-                const json = JSON.parse(line)
-                if (json.type === 'content_block_delta' && json.delta?.text) {
-                  scheduleUIUpdate(json.delta.text)
-                }
-              } catch (e) {
-                console.error('Error parsing streaming response:', e, 'Line:', line)
-              }
-            }
-          }
-        }
-      }
-
-      // Wait for any remaining text to finish rendering
-      while (pendingTextQueue.length > 0 || isRendering) {
-        await new Promise(resolve => setTimeout(resolve, 50))
-      }
-
-      setPendingMessage(null)
-      if (newMessage.content.trim()) {
-        // Add AI message to Convex
-        console.log('Adding AI response to conversation:', conversationId)
-        await addMessage(conversationId, newMessage)
-      }
-    } catch (error) {
-      console.error('Error in AI response:', error)
-      // Add an error message to the conversation
-      const errorMessage: Message = {
-        id: (Date.now() + 1).toString(),
-        role: 'assistant' as const,
-        content: 'Sorry, I encountered an error generating a response. Please set the required API keys in your environment variables.',
-      }
-      await addMessage(conversationId, errorMessage)
-    }
-  }, [messages, getActivePrompt, addMessage]);
-
-  const handleSubmit = useCallback(async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!input.trim() || isLoading) return
-
-    const currentInput = input
-    setInput('') // Clear input early for better UX
-    setLoading(true)
-    setError(null)
-    
-    const conversationTitle = createTitleFromInput(currentInput)
-
-    try {
-      // Create the user message object
-      const userMessage: Message = {
-        id: Date.now().toString(),
-        role: 'user' as const,
-        content: currentInput.trim(),
-      }
-      
-      let conversationId = currentConversationId
-
-      // If no current conversation, create one in Convex first
-      if (!conversationId) {
-        try {
-          console.log('Creating new Convex conversation with title:', conversationTitle)
-          // Create a new conversation with our title
-          const convexId = await createNewConversation(conversationTitle)
-          
-          if (convexId) {
-            console.log('Successfully created Convex conversation with ID:', convexId)
-            conversationId = convexId
-            
-            // Add user message directly to Convex
-            console.log('Adding user message to Convex conversation:', userMessage.content)
-            await addMessage(conversationId, userMessage)
-          } else {
-            console.warn('Failed to create Convex conversation, falling back to local')
-            // Fallback to local storage if Convex creation failed
-            const tempId = Date.now().toString()
-            const tempConversation = {
-              id: tempId,
-              title: conversationTitle,
-              messages: [],
-            }
-            
-            actions.addConversation(tempConversation)
-            conversationId = tempId
-            
-            // Add user message to local state
-            actions.addMessage(conversationId, userMessage)
-          }
-        } catch (error) {
-          console.error('Error creating conversation:', error)
-          throw new Error('Failed to create conversation')
-        }
-      } else {
-        // We already have a conversation ID, add message directly to Convex
-        console.log('Adding user message to existing conversation:', conversationId)
-        await addMessage(conversationId, userMessage)
-      }
-      
-      // Process with AI after message is stored
-      await processAIResponse(conversationId, userMessage)
-      
-    } catch (error) {
-      console.error('Error:', error)
-      const errorMessage: Message = {
-        id: (Date.now() + 1).toString(),
-        role: 'assistant' as const,
-        content: 'Sorry, I encountered an error processing your request.',
-      }
-      if (currentConversationId) {
-        await addMessage(currentConversationId, errorMessage)
-      }
-      else {
-        if (error instanceof Error) {
-          setError(error.message)
-        } else {
-          setError('An unknown error occurred.')
-        }
-      }
-    } finally {
-      setLoading(false)
-    }
-  }, [input, isLoading, createTitleFromInput, currentConversationId, createNewConversation, addMessage, processAIResponse, setLoading]);
-
-  const handleNewChat = useCallback(() => {
-    createNewConversation()
-  }, [createNewConversation]);
-
-  const handleDeleteChat = useCallback(async (id: string) => {
-    await deleteConversation(id)
-  }, [deleteConversation]);
-
-  const handleUpdateChatTitle = useCallback(async (id: string, title: string) => {
-    await updateConversationTitle(id, title)
-    setEditingChatId(null)
-    setEditingTitle('')
-  }, [updateConversationTitle]);
-
-  return (
-    <div className="relative flex h-screen bg-gray-900">
-      {/* Settings Button */}
-      <div className="absolute z-50 top-5 right-5">
-        <button
-          onClick={() => setIsSettingsOpen(true)}
-          className="flex items-center justify-center w-10 h-10 text-white transition-opacity rounded-full bg-gradient-to-r from-orange-500 to-red-600 hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-orange-500"
-        >
-          <Settings className="w-5 h-5" />
-        </button>
-      </div>
-
-      {/* Sidebar */}
-      <Sidebar 
-        conversations={conversations}
-        currentConversationId={currentConversationId}
-        handleNewChat={handleNewChat}
-        setCurrentConversationId={setCurrentConversationId}
-        handleDeleteChat={handleDeleteChat}
-        editingChatId={editingChatId}
-        setEditingChatId={setEditingChatId}
-        editingTitle={editingTitle}
-        setEditingTitle={setEditingTitle}
-        handleUpdateChatTitle={handleUpdateChatTitle}
-      />
-
-      {/* Main Content */}
-      <div className="flex flex-col flex-1">
-        <TopBanner />
-        {error && (
-          <p className="w-full max-w-3xl p-4 mx-auto font-bold text-orange-500">{error}</p>
-        )}
-        {currentConversationId ? (
-          <>
-            {/* Messages */}
-            <div
-              ref={messagesContainerRef}
-              className="flex-1 pb-24 overflow-y-auto messages-container"
-            >
-              <div className="w-full max-w-3xl px-4 mx-auto">
-                {[...messages, pendingMessage]
-                  .filter((message): message is Message => message !== null)
-                  .map((message) => (
-                    <ChatMessage
-                      key={message.id}
-                      message={message}
-                      isStreaming={message === pendingMessage && isLoading}
-                    />
-                  ))}
-                {isLoading && <LoadingIndicator />}
-              </div>
-            </div>
-
-            {/* Input */}
-            <ChatInput 
-              input={input}
-              setInput={setInput}
-              handleSubmit={handleSubmit}
-              isLoading={isLoading}
-            />
-          </>
-        ) : (
-          <WelcomeScreen 
-            input={input}
-            setInput={setInput}
-            handleSubmit={handleSubmit}
-            isLoading={isLoading}
-          />
-        )}
-      </div>
-
-      {/* Settings Dialog */}
-      <SettingsDialog
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-      />
-    </div>
-  )
+function Splash({ onDone }: { onDone: () => void }) {
+  const [line, setLine] = useState(0)
+  useEffect(() => { const a = setTimeout(() => setLine(1), 550); const b = setTimeout(() => setLine(2), 1150); const c = setTimeout(onDone, 2200); return () => [a,b,c].forEach(clearTimeout) }, [onDone])
+  return <div className="splash"><div className="splash-grid" /><div className="splash-mark"><div className="brand-mark">N</div><div className="splash-brand">NOUH <span>CYBER LAB</span></div><div className="splash-line" /></div><div className="boot-lines"><span className={line >= 0 ? 'on' : ''}>SYSTEM INITIALIZING... <i>OK</i></span><span className={line >= 1 ? 'on' : ''}>SECURITY SYSTEM ONLINE <i>OK</i></span><span className={line >= 2 ? 'on' : ''}>WELCOME TO NOUH CYBER LAB</span></div></div>
 }
 
-export const Route = createFileRoute('/')({
-  component: Home,
-})
+function App() {
+  const [booting, setBooting] = useState(true)
+  const [section, setSection] = useState<Section>('overview')
+  const [mobileNav, setMobileNav] = useState(false)
+  const [mission, setMission] = useState(false)
+  const [missionDone, setMissionDone] = useState(false)
+  const [scan, setScan] = useState(false)
+  const [terminal, setTerminal] = useState<string[]>(['NOUH sandbox v1.4.2 — authorized training environment', 'Type help to see available commands.'])
+  const [cmd, setCmd] = useState('')
+  const [node, setNode] = useState<number | null>(null)
+  const [aiInput, setAiInput] = useState('')
+  const [aiMessages, setAiMessages] = useState([{ role: 'ai', text: 'Welcome back, operator. I am your safe security analyst. Ask me about a concept, simulated log, or defensive control.' }])
+
+  const runCommand = () => { const c = cmd.trim().toLowerCase(); if (!c) return; const replies: Record<string,string> = { help: 'Available: scan-demo  analyze-log  decode-demo  mission-status  clear', 'scan-demo': '[DEMO] 5 simulated services inspected. No external traffic.', 'analyze-log': 'AUTH-042: 3 failed logins from 10.0.0.42 (simulated). Recommend MFA review.', 'decode-demo': 'Decoded payload: TRAINING_FLAG_NOUH_2026', 'mission-status': missionDone ? 'MISSION COMPLETE — +250 XP' : 'MISSION ACTIVE — analyze the sample event.' }; if (c === 'clear') setTerminal([]); else setTerminal(v => [...v, `operator@nouh:~$ ${cmd}`, replies[c] || `Unknown command: ${cmd}. Type help.`]); setCmd('') }
+  const askAI = () => { if (!aiInput.trim()) return; const q = aiInput; setAiMessages(v => [...v, {role:'user',text:q}, {role:'ai', text: 'For this simulated environment, start by identifying the asset, validating the signal, and applying the least-privilege defensive control. I will not provide instructions for unauthorized access, credential theft, malware, or bypassing authentication.'}]); setAiInput('') }
+  if (booting) return <Splash onDone={() => setBooting(false)} />
+  return <div className="app-shell">
+    <aside className={`sidebar ${mobileNav ? 'mobile-open' : ''}`}><div className="logo"><div className="logo-n">N</div><div><strong>NOUH</strong><small>CYBER LAB</small></div></div><div className="workspace"><span className="live-dot" /> TRAINING ENVIRONMENT <ChevronRight size={13}/></div><nav>{nav.map(item => { const Icon = item.icon; return <button key={item.id} className={section === item.id ? 'active' : ''} onClick={() => {setSection(item.id as Section);setMobileNav(false)}}><Icon size={17}/><span>{item.label}</span>{item.id === 'ai' && <em>NEW</em>}</button> })}</nav><div className="side-bottom"><div className="streak"><span>◈</span><div><b>7 DAY STREAK</b><small>Keep your momentum</small></div><strong>+120</strong></div><button className="side-profile" onClick={() => setSection('profile')}><div className="avatar">AK</div><div><b>Alex Kim</b><small>ANALYST · LVL 04</small></div><Settings size={16}/></button><p className="secure-note"><LockKeyhole size={12}/> All systems simulated & isolated</p></div></aside>
+    <main className="main"><header><button className="mobile-menu" onClick={() => setMobileNav(!mobileNav)}><Menu/></button><div className="crumb">NOUH CYBER LAB <span>/</span> {nav.find(n=>n.id===section)?.label.toUpperCase()}</div><div className="header-actions"><button className="icon-btn"><Search size={17}/></button><button className="icon-btn notify"><Bell size={17}/><i /></button><div className="top-avatar">AK</div></div></header>
+      {section === 'overview' && <Overview setMission={setMission} mission={mission} missionDone={missionDone} setMissionDone={setMissionDone} setScan={setScan} scan={scan} node={node} setNode={setNode} setSection={setSection} />}
+      {section === 'labs' && <Labs setMission={setMission} mission={mission} missionDone={missionDone} setMissionDone={setMissionDone} />}
+      {section === 'learning' && <Learning />}
+      {section === 'ctf' && <CTF />}
+      {section === 'soc' && <SOC />}
+      {section === 'tools' && <Tools />}
+      {section === 'ai' && <AI input={aiInput} setInput={setAiInput} messages={aiMessages} ask={askAI} />}
+      {section === 'profile' && <Profile />}
+    </main>
+    <div className="terminal-dock"><div className="terminal-title"><TerminalSquare size={14}/> SANDBOX TERMINAL <span>● CONNECTED</span><button onClick={() => setTerminal([])}><RefreshCw size={13}/></button></div><div className="terminal-output">{terminal.slice(-3).map((x,i)=><div key={i}>{x}</div>)}</div><div className="terminal-input"><span>›</span><input value={cmd} onChange={e=>setCmd(e.target.value)} onKeyDown={e=>e.key==='Enter'&&runCommand()} placeholder="Enter a safe command..."/><button onClick={runCommand}><Send size={14}/></button></div></div>
+  </div>
+}
+
+function PageTitle({ eyebrow, title, desc }: { eyebrow:string,title:string,desc:string }) { return <div className="page-title"><div><div className="eyebrow"><span /> {eyebrow}</div><h1>{title}</h1><p>{desc}</p></div><div className="demo-pill"><ShieldCheck size={14}/> SIMULATED DATA ONLY</div></div> }
+function Metric({ icon:Icon, label, value, sub, tone='' }: any) { return <div className="metric"><div className={`metric-icon ${tone}`}><Icon size={17}/></div><div><small>{label}</small><strong>{value}</strong><span>{sub}</span></div><ArrowUpRight size={14} className="metric-arrow"/></div> }
+function Overview({setMission,mission,missionDone,setMissionDone,setScan,scan,node,setNode,setSection}: any) { return <div className="content"><PageTitle eyebrow="COMMAND CENTER · 09:41 UTC" title={<>Learn. Simulate. <i>Defend.</i></>} desc="Your secure space to build real-world defensive instincts." /><section className="hero-grid"><div className="hero-card"><div className="hero-copy"><span className="mini-label">MISSION CONTROL <span className="pulse"/></span><h2>ENTER THE WORLD<br/>OF <em>CYBERSECURITY</em></h2><p>Train inside controlled environments. Discover signals. Become the defender.</p><button className="gold-btn" onClick={()=>setMission(true)}><Play size={15} fill="currentColor"/> START YOUR FIRST MISSION</button><button className="text-btn" onClick={()=>setSection('labs')}>EXPLORE CYBER LAB <ArrowUpRight size={14}/></button></div><NetworkCanvas/></div><div className="globe-card"><div className="card-head"><div><span className="mini-label">LIVE THREAT MAP</span><h3>CYBER GLOBE</h3></div><span className="status-tag">● ONLINE</span></div><Globe node={node} setNode={setNode}/><div className="globe-legend"><span><i className="gold-dot"/> ACTIVE NODES <b>08</b></span><span><i className="grey-dot"/> SIMULATED <b>100%</b></span></div>{node !== null&&<div className="node-pop"><b>NODE 0{node+1} · TRAINING</b><span>Credential anomaly simulation detected</span><button onClick={()=>setNode(null)}><X size={12}/></button></div>}</div></section><div className="metrics"><Metric icon={Shield} label="THREAT LEVEL" value="LOW" sub="↓ 12% from yesterday" tone="green"/><Metric icon={Activity} label="ACTIVE SIMULATIONS" value="04" sub="2 missions in progress" tone="gold"/><Metric icon={Gauge} label="SECURITY IQ" value="742" sub="Top 18% this week" tone="purple"/><Metric icon={Zap} label="TOTAL XP" value="2,480" sub="+350 this week" tone="blue"/></div><section className="dashboard-grid"><div className="panel mission-panel"><div className="panel-head"><div><span className="mini-label">UP NEXT</span><h3>DAILY CYBER MISSION</h3></div><span className="xp-pill">+100 XP</span></div><div className="mission-row"><div className="mission-icon"><FileSearch size={21}/></div><div><h4>Analyze a simulated authentication log</h4><p>Find the anomaly hidden in 24 event records.</p><div className="progress"><i style={{width: missionDone?'100%':'38%'}}/></div></div><button className="round-arrow" onClick={()=>setMission(true)}>{missionDone?<Check/>:<ChevronRight/>}</button></div></div><div className="panel progress-panel"><div className="panel-head"><div><span className="mini-label">LEARNING PATH</span><h3>YOUR PROGRESS</h3></div><button className="link-btn" onClick={()=>setSection('learning')}>VIEW PATH <ArrowUpRight size={13}/></button></div><div className="learning-progress"><div className="ring"><b>34<span>%</span></b></div><div><b>LEVEL 04 <em>ACTIVE</em></b><h4>Web Security Foundations</h4><div className="progress"><i style={{width:'34%'}}/></div><small>3 of 9 lessons completed</small></div></div></div></section><section className="bottom-grid"><div className="panel attack-panel"><div className="panel-head"><div><span className="mini-label">DEFENSE TRAINING</span><h3>LIVE ATTACK SIMULATION</h3></div><button className="ghost-btn" onClick={()=>setMission(true)}><Play size={13}/> RUN SIMULATION</button></div><div className="attack-flow">{['RECON','DETECTION','ALERT','ANALYSIS','DEFENSE','BLOCKED'].map((x,i)=><div key={x} className={missionDone||i<2?'flow-step done':'flow-step'}><span>{missionDone||i<2?<Check size={13}/>:i+1}</span><b>{x}</b>{i<5&&<i/>}</div>)}</div><div className="attack-footer"><span><span className="live-dot"/> SIMULATION READY</span><b>{missionDone?'THREAT NEUTRALIZED':'AWAITING OPERATOR'}</b></div></div><div className="panel scan-panel"><div className="panel-head"><div><span className="mini-label">SECURITY CHECK</span><h3>SCAN YOUR LAB</h3></div><ShieldCheck size={20}/></div><p>Run a safe configuration scan against your simulated workspace.</p><button className="outline-btn" onClick={()=>setScan(true)}><Radar size={14}/> RUN SECURITY SCAN</button>{scan&&<div className="scan-result"><b>SCAN COMPLETE</b><span><i>02</i> Critical · <i>03</i> Medium · 05 Info</span></div>}</div></section>{mission&&<MissionModal close={()=>setMission(false)} done={missionDone} finish={()=>{setMissionDone(true);setMission(false)}}/>}</div> }
+function NetworkCanvas(){return <div className="network-canvas"><svg viewBox="0 0 450 250"><g className="lines">{[[30,170,130,80],[130,80,245,130],[245,130,390,55],[245,130,360,210],[130,80,75,30],[360,210,420,150]].map((p,i)=><line key={i} x1={p[0]} y1={p[1]} x2={p[2]} y2={p[3]}/>)}</g>{[[30,170],[130,80],[245,130],[390,55],[360,210],[75,30],[420,150]].map((p,i)=><circle key={i} cx={p[0]} cy={p[1]} r={i===2?5:3} className={i===2?'hot':''}/>)}</svg><span className="network-caption"><span className="live-dot"/> REAL-TIME SIMULATION NETWORK</span></div>}
+function Globe({node,setNode}:any){return <div className="globe-wrap"><div className="globe"><div className="globe-lines"/>{[0,1,2,3,4,5,6,7].map(i=><button key={i} className={`globe-node n${i}`} onClick={()=>setNode(i)}><span/></button>)}</div><div className="orbit o1"/><div className="orbit o2"/></div>}
+function MissionModal({close,done,finish}:any){const [step,setStep]=useState(0); const steps=['RECON','DETECTION','ALERT','ANALYSIS','DEFENSE','BLOCKED']; return <div className="modal-back"><div className="mission-modal"><button className="modal-close" onClick={close}><X/></button><span className="mini-label">MISSION 001 · AUTH LOG ANOMALY</span><h2>TRACE THE <em>SIGNAL</em></h2><p>Analyze a fictional event stream and contain the simulated threat.</p><div className="modal-flow">{steps.map((x,i)=><div className={i<=step?'active':''} key={x}><span>{i<step?<Check size={12}/>:i+1}</span>{x}</div>)}</div><div className="log-box"><code>[09:40:12] AUTH_SUCCESS user: j.chen source: 10.0.0.12</code><code>[09:40:18] AUTH_FAILED user: j.chen source: 10.0.0.42</code><code>[09:40:19] AUTH_FAILED user: j.chen source: 10.0.0.42</code><code className="warn">[09:40:20] ANOMALY_FLAGGED · review required</code></div>{step<5?<button className="gold-btn full" onClick={()=>setStep(step+1)}>{step===4?'BLOCK SIMULATED THREAT':'ANALYZE NEXT STAGE'} <ChevronRight size={15}/></button>:<div className="complete"><Check/><b>THREAT NEUTRALIZED · +250 XP</b><button onClick={finish}>CONTINUE YOUR JOURNEY</button></div>}</div></div>}
+function Labs({setMission,mission,missionDone,setMissionDone}:any){return <div className="content"><PageTitle eyebrow="CONTROLLED ENVIRONMENTS" title={<>Cyber <i>Labs</i></>} desc="Build instinct through guided, isolated simulations."/><div className="lab-feature"><div><span className="mini-label">FEATURED LAB · 01</span><h2>Operation: <em>Glasshouse</em></h2><p>Investigate a simulated web application compromise. No real systems. No external traffic. Just your next breakthrough.</p><div><button className="gold-btn" onClick={()=>setMission(true)}><Play size={15}/> LAUNCH LAB</button><span className="lab-meta">⏱ 18 min &nbsp; · &nbsp; +350 XP &nbsp; · &nbsp; INTERMEDIATE</span></div></div><div className="lab-visual"><Shield size={80}/><span>ISOLATED<br/>SANDBOX</span></div></div><div className="section-label">ALL TRAINING MODULES <span>08 LABS</span></div><div className="lab-grid">{['Log Hunter','Packet Observatory','Secure by Design','Digital Footprint','Incident Zero','Kernel Watch'].map((x,i)=><div className="lab-card" key={x}><div className="lab-num">0{i+2}</div><LockKeyhole size={18}/><h3>{x}</h3><p>{['SOC · ANALYSIS','NETWORKING','SECURE CODING','OSINT FUNDAMENTALS','INCIDENT RESPONSE','LINUX DEFENSE'][i]}</p><span className="locked">{i>2?'LOCKED':'AVAILABLE'} <ChevronRight size={13}/></span></div>)}</div>{mission&&<MissionModal close={()=>setMission(false)} done={missionDone} finish={()=>{setMissionDone(true);setMission(false)}}/>}</div>}
+function Learning(){const levels=['Cybersecurity Fundamentals','Networking','Linux Essentials','Web Security','OWASP Top 10','Digital Forensics','SOC & Incident Response','Penetration Testing Methodology','Reverse Engineering Fundamentals','Advanced Cyber Defense'];return <div className="content"><PageTitle eyebrow="10 LEVEL CURRICULUM" title={<>Learning <i>Path</i></>} desc="A deliberate path from first principles to confident defense."/><div className="level-list">{levels.map((x,i)=><div className={`level-row ${i<4?'complete':''}`} key={x}><div className="level-no">{String(i+1).padStart(2,'0')}</div><div className="level-info"><span>LEVEL {String(i+1).padStart(2,'0')}</span><h3>{x}</h3><div className="progress"><i style={{width:i<4?(i===3?'34%':'100%'):'0%'}}/></div></div><div className="level-stats">{i<4?<><Check size={14}/> {i===3?'34%':'COMPLETE'}</>:<LockKeyhole size={15}/>}<small>{i<4?`${i+3} lessons · ${150+i*50} XP`:'LOCKED'}</small></div><ChevronRight size={16}/></div>)}</div></div>}
+function CTF(){return <div className="content"><PageTitle eyebrow="SAFE CHALLENGE ARENA" title={<>CTF <i>Arena</i></>} desc="Solve flags built entirely from fake data and local sandboxes."/><div className="ctf-toolbar"><div className="tabs"><button className="selected">ALL CHALLENGES</button><button>IN PROGRESS</button><button>SOLVED</button></div><div className="ctf-rank"><Trophy size={15}/> RANK <b>#1,284</b></div></div><div className="challenge-list">{challenges.map((c,i)=><div className="challenge-row" key={c.title}><div className="challenge-icon"><Flag size={17}/></div><div className="challenge-name"><h3>{c.title}</h3><span>{c.type}</span></div><span className={`difficulty ${c.difficulty.toLowerCase()}`}>{c.difficulty}</span><div className="solve-rate"><div className="progress"><i style={{width:`${c.solved}%`}}/></div><small>{c.solved}% solved</small></div><b className="challenge-xp">+{c.xp} XP</b><button className="round-arrow"><ChevronRight size={15}/></button></div>)}</div></div>}
+function SOC(){return <div className="content"><PageTitle eyebrow="SIMULATED OPERATIONS CENTER" title={<>Live <i>SOC</i></>} desc="Observe, classify, and respond to a fictional incident stream."/><div className="soc-stats"><Metric icon={Activity} label="EVENT STREAM" value="1,248" sub="last 24 hours" tone="green"/><Metric icon={Inbox} label="OPEN ALERTS" value="03" sub="1 high priority" tone="gold"/><Metric icon={ShieldCheck} label="DETECTION STATUS" value="98.4%" sub="operational" tone="blue"/></div><div className="soc-grid"><div className="panel event-panel"><div className="panel-head"><h3>EVENT STREAM</h3><span className="status-tag">● LIVE</span></div>{['Potential brute-force pattern detected','New simulated endpoint registered','Policy compliance check passed','Unusual access time observed','Sandbox service restarted'].map((x,i)=><div className="event" key={x}><span className={`event-dot e${i}`}/><div><b>{x}</b><small>SIM-{String(420+i).padStart(3,'0')} · {i+1} min ago</small></div><ChevronRight size={14}/></div>)}</div><div className="panel incident"><span className="mini-label">ACTIVE INCIDENT · SIM-042</span><h3>Authentication anomaly</h3><div className="incident-line"><span>CLASSIFICATION</span><b>Credential access simulation</b></div><div className="incident-line"><span>DETECTED BY</span><b>Behavioral baseline</b></div><div className="incident-line"><span>RESPONSE</span><b className="green-text">Contained in sandbox</b></div><button className="outline-btn">OPEN INCIDENT REPORT <ArrowUpRight size={13}/></button></div></div></div>}
+function Tools(){const [value,setValue]=useState('');const [result,setResult]=useState('');return <div className="content"><PageTitle eyebrow="SAFE UTILITIES" title={<>Cyber <i>Tools</i></>} desc="Practical utilities for learning, analysis, and secure habits."/><div className="tools-grid">{['Password Strength Checker','Hash Generator','Base64 Encoder / Decoder','JWT Decoder','URL Analyzer','HTTP Header Analyzer','Log Analyzer','Secure Password Generator'].map((x,i)=><div className="tool-card" key={x}><div className="tool-icon"><Hash size={18}/></div><h3>{x}</h3><p>Safe, local-only utility</p><ChevronRight size={15}/></div>)}</div><div className="panel tool-workbench"><div className="panel-head"><div><span className="mini-label">QUICK UTILITY</span><h3>BASE64 ENCODER / DECODER</h3></div><Database size={18}/></div><textarea value={value} onChange={e=>setValue(e.target.value)} placeholder="Paste training text here..."/><div><button className="gold-btn" onClick={()=>setResult(btoa(value))}>ENCODE</button><button className="ghost-btn" onClick={()=>{try{setResult(atob(value))}catch{setResult('Invalid demo input')}}}>DECODE</button></div>{result&&<code className="tool-result">{result}</code>}</div></div>}
+function AI({input,setInput,messages,ask}:any){return <div className="content"><PageTitle eyebrow="DEFENSIVE INTELLIGENCE" title={<>NOUH Cyber <i>AI</i></>} desc="Your safe, contextual analyst for the training environment."/><div className="ai-layout"><div className="panel chat-panel"><div className="chat-top"><div className="ai-avatar"><Bot size={19}/></div><div><b>NOUH CYBER AI</b><small>DEFENSIVE ANALYST · ONLINE</small></div><span className="status-tag">SAFE MODE</span></div><div className="chat-messages">{messages.map((m:any,i:number)=><div className={`chat-msg ${m.role}`} key={i}><div className="msg-avatar">{m.role==='ai'?<Bot size={14}/>: 'AK'}</div><p>{m.text}</p></div>)}</div><div className="suggestions"><button onClick={()=>setInput('Explain OWASP Top 10')}>Explain OWASP Top 10</button><button onClick={()=>setInput('Analyze this simulated log')}>Analyze a log</button><button onClick={()=>setInput('Give me a safe hint')}>CTF hint</button></div><div className="ai-input"><input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>e.key==='Enter'&&ask()} placeholder="Ask your defensive analyst..."/><button onClick={ask}><Send size={16}/></button></div></div><div className="panel insight"><Sparkles size={18}/><span className="mini-label">SECURITY INSIGHT</span><h3>Your simulated environment has <em>3 configuration issues</em> to review.</h3><p>Start with MFA coverage, stale permissions, and exposed demo services in the current lab.</p><button className="link-btn">VIEW RECOMMENDATIONS <ArrowUpRight size={13}/></button></div></div></div>}
+function Profile(){return <div className="content"><PageTitle eyebrow="OPERATOR PROFILE" title={<>Alex <i>Kim</i></>} desc="Your progress, signals, and defensive milestones."/><div className="profile-hero panel"><div className="profile-avatar">AK</div><div><span className="mini-label">SECURITY ANALYST</span><h2>Alex Kim</h2><p>Member since Sep 2026 · Learning streak 7 days</p></div><div className="profile-score"><span>SECURITY IQ</span><b>742</b><small>TOP 18%</small></div></div><div className="metrics"><Metric icon={Zap} label="TOTAL XP" value="2,480" sub="+350 this week" tone="gold"/><Metric icon={Trophy} label="BADGES" value="08" sub="2 rare" tone="purple"/><Metric icon={Radar} label="LABS COMPLETED" value="12" sub="of 28 total" tone="blue"/><Metric icon={Target} label="CTF RANK" value="#1,284" sub="+44 this month" tone="green"/></div><div className="panel achievements"><div className="panel-head"><h3>ACHIEVEMENTS</h3><span className="link-btn">VIEW ALL</span></div><div className="badge-grid">{['FIRST MISSION','FIRST LAB','CTF BEGINNER','LOG ANALYST','SECURITY DEFENDER','7 DAY STREAK'].map((x,i)=><div className={i<4?'badge unlocked':'badge'} key={x}><div>{i<4?<Check size={17}/>:<LockKeyhole size={16}/>}</div><b>{x}</b></div>)}</div></div></div>}
+
+export const Route = createFileRoute('/')({ component: App })

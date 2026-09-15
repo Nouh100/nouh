@@ -35,6 +35,7 @@ if (process.env.SENTRY_AUTH_TOKEN) {
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  server: { host: '0.0.0.0', allowedHosts: true },
   plugins: basePlugins,
   build: {
     // Only generate source maps if Sentry is enabled
